@@ -8,6 +8,8 @@ RUN_HOOKS_SHOTS=<dir> saves screenshots.
 
 Pins (Sebastian 2026-11-15): floating, the button is UNDER Run, a row of its own; docked,
 it is beside Run as before; docking / undocking moves it without making a second one.
+Pins (Sebastian 2026-11-22): the button only shows while the graph has a hook pipeline
+(or a review halt is waiting); it follows the graph live — no reload involved.
 """
 import os
 import pathlib
@@ -24,9 +26,13 @@ SHOTS = os.environ.get("RUN_HOOKS_SHOTS", "")
 
 APP_STUB = """
 export const app = {
-  graph: null,
+  graph: { _nodes: [{ type: "AgentYHook" }] },
   registerExtension(ext) { (window.__exts = window.__exts || []).push(ext); },
 };
+"""
+
+API_STUB = """
+export const api = new EventTarget();
 """
 
 PAGE = """<!doctype html><html><head><meta charset="utf-8"><style>
@@ -46,6 +52,8 @@ body{margin:0;background:#202020;font-family:sans-serif;color:#ddd;
 <div id="canvas" style="height:600px"></div>
 <script type="module">
 window.agentYRunHooks = () => "ok";
+const { app } = await import("/scripts/app.js");
+const { api } = await import("/scripts/api.js");
 const bar = document.createElement("div");
 bar.className = "actionbar pointer-events-auto fixed z-1300 floating-panel";
 bar.innerHTML = '<div class="row"><span class="drag-handle"></span><div><div class="queue-button-group">'
@@ -56,6 +64,19 @@ window.__dock = (on) => {
   if (on) { bar.classList.remove("fixed", "floating-panel"); document.getElementById("dock").append(bar); }
   else { bar.classList.add("fixed", "floating-panel"); document.body.append(bar); }
 };
+// A graph mutation, as the host ends one: new graph state, then its graphChanged
+// event. A load, as the host does one: new state, then the extension callback —
+// a load replaces the graph without any graphChanged.
+window.__setGraph = (nodes) => {
+  app.graph = { _nodes: nodes };
+  api.dispatchEvent(new Event("graphChanged"));
+};
+window.__loadGraph = (nodes) => {
+  app.graph = { _nodes: nodes };
+  for (const ext of window.__exts || []) if (ext.afterLoadGraph) ext.afterLoadGraph();
+};
+window.__halt = (on) => window.dispatchEvent(
+  new CustomEvent("agentY:review", { detail: { halted: on } }));
 await import("/extensions/agentY/agent_run_hooks.js");
 for (const ext of window.__exts || []) if (ext.setup) await ext.setup();
 window.__ready = true;
@@ -104,6 +125,8 @@ class RunHooksButtonBrowser(unittest.TestCase):
             return route.fulfill(status=200, content_type="text/html", body=PAGE)
         if path == "/scripts/app.js":
             return route.fulfill(status=200, content_type="text/javascript", body=APP_STUB)
+        if path == "/scripts/api.js":
+            return route.fulfill(status=200, content_type="text/javascript", body=API_STUB)
         if path.startswith("/extensions/agentY/"):
             f = WEB / path.rsplit("/", 1)[1]
             return route.fulfill(status=200, content_type="text/javascript",
@@ -155,6 +178,49 @@ class RunHooksButtonBrowser(unittest.TestCase):
           const b = m.getBoundingClientRect(); return [b.top, b.bottom, innerHeight]; }""")
         self.assertLessEqual(m[1], m[2])
         self.shot("hooks-menu.png")
+
+    # ── visibility: only where there is something to run ──────────────────────
+    SHOWN = ("document.getElementById('agentY-run-hooks-group')"
+             ".getBoundingClientRect().width > 0")
+    HIDDEN = ("document.getElementById('agentY-run-hooks-group')"
+              ".getBoundingClientRect().width === 0")
+
+    def visible(self):
+        return self.page.is_visible("#agentY-run-hooks-group")
+
+    def test_hidden_on_a_graph_without_hooks(self):
+        self.page.evaluate("window.__setGraph([])")
+        self.page.wait_for_function(self.HIDDEN, timeout=3000)
+        self.assertFalse(self.visible())
+        self.shot("hooks-hidden.png")
+
+    def test_appears_when_a_hook_node_arrives_and_leaves_with_it(self):
+        self.page.evaluate("window.__setGraph([])")
+        self.page.wait_for_function(self.HIDDEN, timeout=3000)
+        # a node added by hand: the host's graphChanged event is the only signal
+        for kind in ("AgentYHook", "AgentYLoopStart", "AgentYReview"):
+            self.page.evaluate("window.__setGraph([{ type: '%s' }])" % kind)
+            self.page.wait_for_function(self.SHOWN, timeout=3000)
+            self.assertTrue(self.visible())
+            self.page.evaluate("window.__setGraph([])")
+            self.page.wait_for_function(self.HIDDEN, timeout=3000)
+
+    def test_a_workflow_load_without_hooks_hides_it(self):
+        # a load replaces the graph with no graphChanged event at all
+        self.page.evaluate("window.__loadGraph([])")
+        self.page.wait_for_function(self.HIDDEN, timeout=3000)
+        self.assertFalse(self.visible())
+        self.page.evaluate("window.__loadGraph([{ type: 'AgentYReview' }])")
+        self.page.wait_for_function(self.SHOWN, timeout=3000)
+
+    def test_a_review_halt_keeps_it_on_a_hookless_graph(self):
+        self.page.evaluate("window.__setGraph([])")
+        self.page.wait_for_function(self.HIDDEN, timeout=3000)
+        self.page.evaluate("window.__halt(true)")
+        self.page.wait_for_function(self.SHOWN, timeout=3000)
+        self.assertTrue(self.visible())
+        self.page.evaluate("window.__halt(false)")
+        self.page.wait_for_function(self.HIDDEN, timeout=3000)
 
 
 if __name__ == "__main__":

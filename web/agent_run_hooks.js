@@ -1,9 +1,15 @@
 import { app } from "../../scripts/app.js";
+import { api } from "../../scripts/api.js";
+import { isExecNode } from "./agent_exec.js";
 
 // "Run agentY hooks" — a button under ComfyUI's Run button (beside it while the action
 // bar is docked into the top bar) that runs the hook nodes on the current graph, so a hook run costs one click instead of switching
 // to the sidebar and typing. It sends the same turn a typed "Run this workflow"
 // would (window.agentYRunHooks in agent_chat.js does the work).
+//
+// It only shows while the graph has something for it to run — a hook, review,
+// edit or loop node — or a review halt is waiting on its Continue/Stop. It
+// appears and disappears with the graph itself, no reload involved.
 //
 // It is a split button, shaped like ComfyUI's own Run: the wide half runs, the
 // arrow opens a menu with the two ways to run. "Dry run" walks the whole hook
@@ -168,6 +174,8 @@ function injectStyles() {
       /* Under Run it has a row of its own, so the words fit at any width. */
       #${GROUP_ID}.agy-under #${BTN_ID} .agy-label{display:inline;}
     }
+    /* Last on purpose: it has to win over the two display rules above. */
+    #${GROUP_ID}.agy-hidden{display:none;}
   `;
   document.head.appendChild(s);
 }
@@ -385,13 +393,36 @@ function paintButton(root) {
 function watchHalt() {
   _halted = !!window.agentYReviewHalted;
   paintButton();
+  applyVisibility();
   window.addEventListener("agentY:review", (e) => {
     const next = !!(e && e.detail && e.detail.halted);
     if (next === _halted) return;
     _halted = next;
     closeMenu();
     paintButton();
+    applyVisibility();
   });
+}
+
+// ── visibility: only where there is something to run ──────────────────────────
+// A graph with no hook pipeline gives the button nothing to do, so it stays out
+// of the bar until one appears — and leaves again with its last hook node. No
+// reload is involved: every graph mutation ends in the host's `graphChanged`
+// event, and workflow loads (which replace the graph outright, without that
+// event) come in through afterLoadGraph below.
+// While a review halt has a run waiting, the button is its Continue/Stop
+// control, so then it stays whatever the canvas holds.
+function graphHasHooks() {
+  const nodes = (app.graph && app.graph._nodes) || [];
+  return nodes.some((n) => isExecNode(n));
+}
+
+function applyVisibility() {
+  const g = document.getElementById(GROUP_ID);
+  if (!g) return;
+  const hide = !_halted && !graphHasHooks();
+  if (hide) closeMenu();
+  g.classList.toggle("agy-hidden", hide);
 }
 
 // Where to put it. The action bar is either a floating panel (dragged anywhere on the
@@ -456,7 +487,7 @@ function placedRight() {
 }
 
 function place() {
-  if (placedRight()) return true;
+  if (placedRight()) { applyVisibility(); return true; }
   const slot = actionbarSlot();
   if (!slot) return false;
   injectStyles();
@@ -464,8 +495,9 @@ function place() {
   const g = old || makeButton();
   g.dataset.mode = slot.mode;
   g.classList.toggle("agy-under", slot.mode === "under");
-  if (slot.before === g) return true;
+  if (slot.before === g) { applyVisibility(); return true; }
   slot.row.insertBefore(g, slot.before);
+  applyVisibility();
   return true;
 }
 
@@ -515,9 +547,15 @@ app.registerExtension({
   ],
   // Also reachable from the menubar, which needs no DOM injection to work.
   menuCommands: [{ path: ["Workflow"], commands: [COMMAND_ID, DRY_COMMAND_ID] }],
+  // Loading a workflow replaces the graph outright and never fires graphChanged,
+  // so the button would keep the visibility of the workflow it just replaced.
+  afterLoadGraph() { applyVisibility(); },
   async setup() {
     watch();
     watchDismiss();
     watchHalt();
+    // Node added or removed, wired or unwired, undo or redo: the host ends every
+    // graph mutation in this event (the same one its autosave listens for).
+    api.addEventListener("graphChanged", () => applyVisibility());
   },
 });
