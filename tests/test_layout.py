@@ -70,6 +70,13 @@ const box = L.groupBox(taken);
 out.boxHoldsAll = taken.every((r) => r[0] >= box[0] && r[1] >= box[1]
   && r[0] + r[2] <= box[0] + box[2] && r[1] + r[3] <= box[1] + box[3]);
 out.nothing = [L.boundsOf([]), L.groupBox([]), L.layoutBlock([], [0, 0]).bounds];
+out.groupNames = ["Upscale", "  Face   fix ", "Hires fix pass for the face", '"Upscale!"', "Supercalifragilistic expialidocious",
+                 "agent_4", "agent outputs", "", null, "   ", "-- ...", "Gesicht-Retusche Pass"].map(L.cleanGroupName);
+out.namedFor = [L.groupNameFor(["agent_1"], "Upscale"), L.groupNameFor(["agent_1"], ""),
+                L.groupNameFor(["agent_2"], "agent_9"), L.groupNameFor([], undefined)];
+out.isAgent = [L.isAgentGroup("Upscale", ["Upscale"]), L.isAgentGroup(" Upscale ", ["Upscale"]),
+               L.isAgentGroup("Upscale", []), L.isAgentGroup("my group", ["Upscale"]),
+               L.isAgentGroup("agent_3", []), L.isAgentGroup("", [""])];
 out.agentTitles = ["agent_1", " agent_12 ", "agent outputs", "agent_x", "Agent_1", "my group", "agent_", ""]
   .map(L.isAgentGroupTitle);
 // the group as first drawn holds one cell; the second result sits beside it
@@ -120,6 +127,20 @@ class Geometry(unittest.TestCase):
     def test_groups_are_numbered_and_a_number_is_not_reused(self):
         self.assertEqual(self.got["names"], ["agent_1", "agent_3", "agent_8", "agent_5"])
 
+    def test_the_agent_names_groups_in_one_or_two_words(self):
+        self.assertEqual(self.got["groupNames"], [
+            "Upscale", "Face fix", "Hires fix", "Upscale", "Supercalifragilistic", "", "", "", "", "", "",
+            "Gesicht-Retusche Pass"])
+        for name in self.got["groupNames"]:
+            self.assertLessEqual(len(name.split()), 2)
+            self.assertLessEqual(len(name), 24)
+
+    def test_no_usable_name_falls_back_to_agent_n(self):
+        self.assertEqual(self.got["namedFor"], ["Upscale", "agent_2", "agent_3", "agent_1"])
+
+    def test_groups_the_agent_named_are_still_its_own(self):
+        self.assertEqual(self.got["isAgent"], [True, True, False, False, True, False])
+
     def test_results_fill_a_grid_without_overlapping(self):
         self.assertTrue(self.got["outputsRightOfEverything"])
         self.assertFalse(self.got["outputsOverlap"])
@@ -158,7 +179,7 @@ class Wiring(unittest.TestCase):
         self.assertIn("if (ev.block && ev.block.slots)", edit)
         self.assertIn("this._layoutBlock(ev.block, made)", edit)
         block = self.chat.split("  _layoutBlock(block, made) {", 1)[1].split("\n  _outputsGroup", 1)[0]
-        for call in ("standardSize(node)", "blockOrigin(", "layoutBlock(", "nextAgentName(", "this._addGroup("):
+        for call in ("standardSize(node)", "blockOrigin(", "layoutBlock(", "groupNameFor(", "block.name", "this._addGroup(", "this._markAgentGroup("):
             self.assertIn(call, block)
 
     def test_an_edit_without_a_block_is_left_as_it_was(self):
@@ -172,9 +193,9 @@ class Wiring(unittest.TestCase):
         self.assertIn("emptied = this._tidyAgentGroups(graph)", delete)
         self.assertIn("and the empty group", delete)
         tidy = self.chat.split("  _tidyAgentGroups(graph) {", 1)[1].split("\n  _outputsGroup", 1)[0]
-        self.assertIn("if (!isAgentGroupTitle(group.title)) continue;", tidy)
+        self.assertIn("if (!isAgentGroup(group.title, named)) continue;", tidy)
         self.assertIn("graph.remove(group)", tidy)
-        self.assertLess(tidy.index("isAgentGroupTitle"), tidy.index("graph.remove(group)"),
+        self.assertLess(tidy.index("isAgentGroup("), tidy.index("graph.remove(group)"),
                         "a group the user drew is never removed")
 
     def test_a_group_that_still_holds_nodes_is_kept_and_refitted(self):
