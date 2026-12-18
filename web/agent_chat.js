@@ -24,7 +24,7 @@ import { formatUsage } from "./agent_usage.js";
 import { standardSize } from "./agent_canvas.js";
 import { installPanelHost } from "./agent_panel_host.js";
 import { GAPS, GROUP_COLOR, OUTPUTS_COLOR, OUTPUTS_TITLE, OUTPUT_CELL, blockOrigin, groupBox,
-         isAgentGroupTitle, layoutBlock, nextAgentName, outputSlot, outputsOrigin, outputsReach,
+         groupNameFor, isAgentGroup, layoutBlock, outputSlot, outputsOrigin, outputsReach,
          flowArrange, boundsOf, overlaps, chainItems, chainOrigin,
          isMediaSourceShape } from "./agent_layout.js";
 
@@ -5049,6 +5049,23 @@ class AgentChat {
     group.configure({ ...data, title, bounding: [box[0], box[1], box[2], box[3]], color, font_size: 24 });
     return group;
   }
+  // The names the agent gave its own groups ("Upscale", "Face fix") are kept in
+  // the graph (saved with it), so the panel still knows those groups as its own
+  // - to tidy or remove - where agent_N says so by its title alone.
+  _agentGroupNames(graph) {
+    const x = graph && graph.extra;
+    return x && Array.isArray(x.agentY_groups) ? x.agentY_groups : [];
+  }
+  _markAgentGroup(graph, title) {
+    const t = String(title || "").trim();
+    if (!graph || !t || isAgentGroup(t, [])) return;
+    try {
+      graph.extra = graph.extra || {};
+      const list = Array.isArray(graph.extra.agentY_groups) ? graph.extra.agentY_groups : [];
+      if (!list.includes(t)) list.push(t);
+      graph.extra.agentY_groups = list;
+    } catch (_) {}
+  }
   _setGroupBox(group, box) {
     const data = typeof group.serialize === "function" ? group.serialize() : {};
     group.configure({ ...data, bounding: [box[0], box[1], box[2], box[3]] });
@@ -5081,7 +5098,8 @@ class AgentChat {
   //   is when the block fits right beside it; when it does not (other nodes, a
   //   group around it, the outputs grid) it is copied into free space with them,
   //   if copies are on (Settings > Canvas) and the host can be told the new id.
-  // A block of two or more nodes gets a group of its own, agent_N, like an
+  // A block of two or more nodes gets a group of its own - the name the agent
+  // gave (ev.group_name, one or two words) or agent_N - like an
   // inserted workflow. Returns {group, duplicated: [{of, id, wires}]}.
   _placeChain(graph, ev, fresh, byId, made) {
     const mine = new Set(fresh);
@@ -5155,8 +5173,9 @@ class AgentChat {
     }
     let group = null;
     if (fresh.length >= 2 && laid.bounds && window.LiteGraph && window.LiteGraph.LGraphGroup) {
-      group = nextAgentName(this._groupsOf(graph).map((g) => g.title), "agent");
+      group = groupNameFor(this._groupsOf(graph).map((g) => g.title), ev.group_name, "agent");
       this._addGroup(graph, group, laid.bounds, GROUP_COLOR);
+      this._markAgentGroup(graph, group);
     }
     return { group, duplicated };
   }
@@ -5211,8 +5230,9 @@ class AgentChat {
       if (p) made[item.id].pos = [p[0], p[1]];
     }
     if (!bounds) return null;
-    const name = nextAgentName(this._groupsOf(graph).map((g) => g.title), block.prefix || "agent");
+    const name = groupNameFor(this._groupsOf(graph).map((g) => g.title), block.name, block.prefix || "agent");
     const group = this._addGroup(graph, name, bounds, GROUP_COLOR);
+    this._markAgentGroup(graph, name);
     // A large workflow built for a hook stage is folded into one subgraph node,
     // so the pipeline stays readable. Not yet: a loop round or a retry changes
     // values on these nodes by id for the rest of the turn (see _foldPending).
@@ -5270,12 +5290,14 @@ class AgentChat {
 
   // After nodes were removed: delete the agent's groups that are now empty, and
   // draw the others round what they still hold. Returns the titles removed. Only
-  // groups the agent made (agent_N, "agent outputs") - never one the user drew.
+  // groups the agent made (agent_N, "agent outputs", names it gave) - never one
+  // the user drew.
   _tidyAgentGroups(graph) {
     const removed = [];
     const nodes = ((graph && graph._nodes) || []).filter((n) => n && isXY(n.pos) && isXY(n.size));
+    const named = this._agentGroupNames(graph);
     for (const group of [...this._groupsOf(graph)]) {
-      if (!isAgentGroupTitle(group.title)) continue;
+      if (!isAgentGroup(group.title, named)) continue;
       const box = this._groupRect(group);
       const inside = nodes.filter((n) => overlaps(this._rectOf(n), box));
       if (!inside.length) {
@@ -5285,6 +5307,12 @@ class AgentChat {
       if (String(group.title).trim() === OUTPUTS_TITLE) { this._fitOutputsGroup(graph); continue; }
       const fit = groupBox(inside.map((n) => this._rectOf(n)));
       if (fit) this._setGroupBox(group, fit);
+    }
+    // A name whose group is gone is forgotten: a group the user later draws
+    // under that name is theirs.
+    if (removed.length && named.length) {
+      const left = new Set(this._groupsOf(graph).map((g) => String(g.title || "").trim()));
+      try { graph.extra.agentY_groups = named.filter((t) => left.has(t)); } catch (_) {}
     }
     return removed;
   }

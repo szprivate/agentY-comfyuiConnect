@@ -7,7 +7,8 @@
 //
 //   * an inserted workflow is laid out in the columns and rows the agent's own
 //     workflows are laid out in (agenty_core's graph_groups), below everything
-//     that is on the canvas, inside a group named agent_1, agent_2, ...
+//     that is on the canvas, inside a group the agent names in a word or two
+//     ("Upscale", "Face fix"), or agent_1, agent_2, ... when it gives no name
 //   * results go into one group, "agent outputs", in a grid that grows.
 //
 // Geometry only: plain numbers in, plain numbers out, no LiteGraph and no DOM,
@@ -55,6 +56,38 @@ export function nextAgentName(titles, prefix = "agent") {
 export function isAgentGroupTitle(title) {
   const t = String(title || "").trim();
   return t === OUTPUTS_TITLE || /^agent_\d+$/.test(t);
+}
+
+/** Group names the agent gives: one or two words, never more. */
+export const GROUP_NAME_WORDS = 2;
+export const GROUP_NAME_CHARS = 24;
+
+/** The agent's name for a group, held to GROUP_NAME_WORDS words: "Hires fix
+ *  pass for the face" -> "Hires fix". Punctuation at the edges of a word goes;
+ *  "" for nothing usable, or for a name that looks like one of the panel's own
+ *  (agent_N, "agent outputs"), so the caller falls back to agent_N. */
+export function cleanGroupName(name) {
+  const words = String(name == null ? "" : name).split(/\s+/)
+    .map((w) => w.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, ""))
+    .filter(Boolean).slice(0, GROUP_NAME_WORDS);
+  let out = words.join(" ");
+  if (out.length > GROUP_NAME_CHARS) out = (words[0] || "").slice(0, GROUP_NAME_CHARS);
+  if (!out || out.toLowerCase() === OUTPUTS_TITLE || /^agent_\d+$/i.test(out)) return "";
+  return out;
+}
+
+/** The title for a new agent group: the agent's own name for it when it gave a
+ *  usable one, else the next agent_N. */
+export function groupNameFor(titles, wanted, prefix = "agent") {
+  return cleanGroupName(wanted) || nextAgentName(titles, prefix);
+}
+
+/** Is this a group the agent made? agent_N and the outputs group by their
+ *  titles; a group it named itself by that name being among `named` (the
+ *  graph's record of the names the agent gave, see agent_chat _markAgentGroup). */
+export function isAgentGroup(title, named) {
+  const t = String(title || "").trim();
+  return isAgentGroupTitle(t) || (Array.isArray(named) && !!t && named.includes(t));
 }
 
 /** Top-left corner for a new block: below everything, at the content's left
