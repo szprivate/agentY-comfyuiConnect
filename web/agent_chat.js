@@ -6008,6 +6008,11 @@ class AgentChat {
       const p = await app.graphToPrompt();
       const graph = p && p.output ? p.output : null;
       if (graph) {
+        // The chat request carries only the API graph. Keep viewer settings
+        // in node metadata so they never become executable inputs.
+        const context = p.workflow?.extra?.imageViewerContext;
+        const first = Object.values(graph).find(n => n?.inputs);
+        if (context && first) first._meta = { ...first._meta, imageViewerContext: context };
         for (const node of Object.values(graph)) {
           if (node && node.inputs && EXEC_CLASSES.includes(String(node.class_type || ""))) {
             // `exec` on a stage; `execs.exec0`, `execs.exec1`, … on a join.

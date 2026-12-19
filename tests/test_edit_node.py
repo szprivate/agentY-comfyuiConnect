@@ -14,7 +14,7 @@ class TheNode(unittest.TestCase):
 
     def test_it_is_registered(self):
         self.assertIn('node_id="AgentYEdit"', self.body)
-        self.assertIn("AgentYEdit, AgentYContext]", NODES)
+        self.assertIn("AgentYEdit]", NODES)
 
     def test_it_sits_on_the_execution_wire(self):
         self.assertIn("_exec_in(),", self.body)

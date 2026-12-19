@@ -59,7 +59,7 @@ class TheHook(unittest.TestCase):
     """What is left on the hook once reviewing has its own node."""
 
     def setUp(self):
-        self.node = NODES.split("class AgentYHook(io.ComfyNode):", 1)[1].split("class AgentYContext", 1)[0]
+        self.node = NODES.split("class AgentYHook(io.ComfyNode):", 1)[1].split("class AgentYLoopStart", 1)[0]
 
     def test_three_purposes_named_with_spaces(self):
         self.assertIn('PARAMETER_PURPOSE = "set / sweep parameter"', NODES)

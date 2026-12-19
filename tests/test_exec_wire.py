@@ -125,7 +125,7 @@ class TheSocket(unittest.TestCase):
                       (WEB / "agent_exec.js").read_text(encoding="utf-8"))
 
     def test_every_stage_node_has_it_in_and_out(self):
-        for cls, end in (("AgentYHook", "class AgentYContext"),
+        for cls, end in (("AgentYHook", "class AgentYLoopStart"),
                          ("AgentYLoopStart", "class AgentYLoopBreak"),
                          ("AgentYLoopBreak", "# Number of (fixed)"),
                          ("AgentYReview", "class _AgentYExtension")):
@@ -135,7 +135,7 @@ class TheSocket(unittest.TestCase):
                 self.assertIn("_exec_out()", body)
 
     def test_a_hooks_value_stays_on_output_zero(self):
-        hook = NODES.split("class AgentYHook(io.ComfyNode):", 1)[1].split("class AgentYContext", 1)[0]
+        hook = NODES.split("class AgentYHook(io.ComfyNode):", 1)[1].split("class AgentYLoopStart", 1)[0]
         outs = hook.split("outputs=[", 1)[1]
         self.assertLess(outs.index('io.AnyType.Output(display_name="out")'), outs.index("_exec_out()"))
 
