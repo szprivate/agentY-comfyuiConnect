@@ -882,10 +882,8 @@ const GROUP_NOTES = {
   pricing: "What each model costs, in USD per million tokens, so Token usage matches "
     + "your bill. Pick the model from the list your providers report; a blank price "
     + "uses the built-in one shown greyed out. Saved to config/pricing.json.",
-  mcp: "External MCP servers whose tools the orchestrator can call. Add one by "
-    + "pasting its address, its start command or its JSON config, or install a bundle "
-    + "(.mcpb) file; Test connects once and lists the tools. Keys go to .env, never into "
-    + "config/mcp.json. Servers load into the orchestrator on the next agent start.",
+  mcp: "Choose a preset or use Custom connector for a browser sign-in link. "
+    + "Use Add MCP server for commands, JSON, API keys or public URLs. Restart the agent to load new tools.",
   qa: "Checks finished images/videos against a QA briefing — an `agentY review` node with "
     + "the agent as its reviewer, a named file in briefing_dir, or /qa in the chat. With no "
     + "briefing nothing here runs. max_retries 0 reports the verdict without "
@@ -1779,6 +1777,8 @@ function buildMcpCard(mcpData, envSet) {
         result.textContent = "Save first, then Authorize: sign-in uses the saved settings.";
         return;
       }
+      details.hidden = false;
+      result.textContent = "Finish signing in in your browser. If interrupted, retry with Authorize…";
       authBtn.disabled = true;
       authBtn.textContent = "Opening browser…";
       try {
@@ -1819,6 +1819,10 @@ function buildMcpCard(mcpData, envSet) {
 
     const row = {
       currentName, build,
+      authorize: () => {
+        card.scrollIntoView({ block: "nearest" });
+        authBtn.click();
+      },
       showSetup: (p) => { setupBtn.hidden = !(p && p.has_setup); },
       remove: () => { card.remove(); const i = rows.indexOf(row); if (i >= 0) rows.splice(i, 1); },
       markSaved: () => {
@@ -1843,6 +1847,73 @@ function buildMcpCard(mcpData, envSet) {
   };
 
   for (const [name, sc] of Object.entries(servers)) addRow(name, sc);
+
+  const registerSaved = (name, sc) => {
+    const row = addRow(name, sc);
+    savedServers = JSON.stringify({ ...JSON.parse(savedServers), [name]: row.build().sc });
+    fillPresets();
+    return row;
+  };
+
+  const customBtn = el("button", { className: "ays-btn", textContent: "+ Custom connector" });
+  const connectorName = el("input", { className: "ays-input", placeholder: "Higgsfield" });
+  const connectorUrl = el("input", { className: "ays-input", placeholder: "mcp.higgsfield.ai/mcp" });
+  const connect = el("button", { className: "ays-btn primary", textContent: "Add & connect" });
+  const cancelConnector = el("button", { className: "ays-btn", textContent: "Cancel" });
+  const feedback = el("div", { className: "ays-note" });
+  const connector = el("div", { className: "ays-mcpadd", hidden: true }, [
+    el("div", { className: "ays-note", textContent: "For hosted MCP servers with browser sign-in. This saves the connector and opens your browser." }),
+    el("label", { className: "ays-row" }, ["Name", connectorName]),
+    el("label", { className: "ays-row" }, ["Server URL", connectorUrl]),
+    el("div", { className: "ays-row" }, [connect, cancelConnector]), feedback,
+  ]);
+  customBtn.onclick = (e) => {
+    e.preventDefault();
+    connector.hidden = false;
+    feedback.textContent = "";
+    connectorName.focus();
+  };
+  cancelConnector.onclick = (e) => { e.preventDefault(); connector.hidden = true; };
+  connect.onclick = async (e) => {
+    e.preventDefault();
+    const name = connectorName.value.trim().toLowerCase().replace(/[ -]+/g, "_");
+    const raw = connectorUrl.value.trim();
+    if (!/^[a-z0-9_]+$/.test(name)) {
+      feedback.textContent = "Enter a name using letters, numbers, spaces, hyphens or underscores.";
+      return;
+    }
+    let url;
+    try {
+      url = new URL(raw.includes("://") ? raw : "https://" + raw);
+      if (url.protocol !== "https:" || url.username || url.password || url.search || url.hash ||
+          /[\s\\]/.test(raw) || !url.hostname.includes(".")) throw new Error();
+    } catch {
+      feedback.textContent = "Enter an HTTPS server address without credentials, query parameters or fragments.";
+      return;
+    }
+    connect.disabled = cancelConnector.disabled = true;
+    feedback.textContent = "Saving connector…";
+    try {
+      // Only persist this connector, leaving edits to other rows for Settings → Save.
+      const current = await (await fetch(backendBase() + "/agentY/mcp")).json();
+      if (!current.ok || !current.config?.servers) throw new Error(current.error || "Cannot load MCP servers.");
+      const existing = current.config.servers;
+      if (Object.hasOwn(existing, name) || rows.some((r) => r.currentName() === name)) {
+        feedback.textContent = "This name is taken. Use Authorize… on the existing server or choose another name.";
+        return;
+      }
+      const sc = { enabled: true, transport: "http", url: url.href, auth: "oauth" };
+      const saved = await postJson("/agentY/mcp", { config: { servers: { ...existing, [name]: sc } } });
+      if (!saved.ok) throw new Error(saved.error || "Could not save connector.");
+      connector.hidden = true;
+      connectorName.value = connectorUrl.value = "";
+      registerSaved(name, sc).authorize();
+    } catch (error) {
+      feedback.textContent = String(error);
+    } finally {
+      connect.disabled = cancelConnector.disabled = false;
+    }
+  };
 
   const pasteTa = el("textarea", { className: "ays-input ays-code", spellcheck: false,
     placeholder: "https://mcp.example.com/mcp\n\nnpx -y @modelcontextprotocol/server-filesystem C:/Users/me/Documents\n\n"
@@ -2075,7 +2146,11 @@ function buildMcpCard(mcpData, envSet) {
       ]),
       el("div", { className: "ays-note", textContent: p.description || "" }),
     ];
-    if (p.has_setup) {
+    const browserLogin = p.server?.auth === "oauth" && p.server.transport === "http"
+      && p.setup?.map((step) => step.type).join(",") === "ensure_entry,test";
+    if (browserLogin) {
+      parts.push(el("div", { className: "ays-note", textContent: "This saves the server and opens browser sign-in." }));
+    } else if (p.has_setup) {
       parts.push(el("div", { className: "ays-note ays-warn", textContent: "This one needs more than a config entry: "
         + "Install runs its setup for you (downloads, the add-on inside the app, its preferences, a connection test). "
         + "What only you can do (start the app, a licence, a key) is listed afterwards. Nothing is started or installed system-wide." }));
@@ -2096,7 +2171,7 @@ function buildMcpCard(mcpData, envSet) {
       ]);
       parts.push(label, input);
     }
-    const go = el("button", { className: "ays-btn primary ays-sm", textContent: "Install" });
+    const go = el("button", { className: "ays-btn primary ays-sm", textContent: browserLogin ? "Add & connect" : "Install" });
     const cancel = el("button", { className: "ays-btn ays-sm", textContent: "Cancel" });
     cancel.addEventListener("click", (e) => { e.preventDefault(); closePreset(); });
     go.addEventListener("click", async (e) => {
@@ -2142,10 +2217,12 @@ function buildMcpCard(mcpData, envSet) {
             const cfg = await (await fetch(backendBase() + "/agentY/mcp")).json();
             const sc = cfg && cfg.config && cfg.config.servers && cfg.config.servers[p.id];
             if (sc) {
-              addRow(p.id, sc);
-              rows[rows.length - 1].showSetup(p);
-              // Written by the host already: it is not an unsaved change of this form.
-              savedServers = JSON.stringify({ ...JSON.parse(savedServers || "{}"), [p.id]: rows[rows.length - 1].build().sc });
+              const row = registerSaved(p.id, sc);
+              row.showSetup(p);
+              if (browserLogin && sc.auth === "oauth" && !j.test?.ok) {
+                msg.textContent = p.name + " saved. See the server below for sign-in status.";
+                row.authorize();
+              }
             }
           } catch (_) { /* the card appears after reopening Settings */ }
         }
@@ -2175,7 +2252,8 @@ function buildMcpCard(mcpData, envSet) {
     } catch (_) { /* a host from before presets: no dropdown */ }
   })();
 
-  body.append(list, el("div", { className: "ays-btnrow" }, [addBtn, bundleBtn]), presetRow, presetBox, bundleInput, addBox, bundleBox, err);
+  body.append(presetRow, presetBox, el("div", { className: "ays-btnrow" }, [customBtn, addBtn, bundleBtn]),
+    connector, bundleInput, addBox, bundleBox, err, list);
 
   let savedServers = null;
   const collect = () => {
@@ -2639,7 +2717,7 @@ async function openAgentYSettingsModal() {
 
   // What only a running host can do is switched off rather than left to fail.
   if (offline) {
-    const needsHost = new Set(["Test", "Authorize…", "+ Add MCP server", "Install bundle (.mcpb)…"]);
+    const needsHost = new Set(["Test", "Authorize…", "+ Custom connector", "+ Add MCP server", "Install bundle (.mcpb)…"]);
     const off = (b) => { b.disabled = true; b.title = "Needs agentY running."; };
     toolsSec.querySelectorAll("button").forEach(off);
     if (mcp) mcp.group.querySelectorAll("button").forEach((b) => { if (needsHost.has(b.textContent.trim())) off(b); });

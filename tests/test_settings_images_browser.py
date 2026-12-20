@@ -69,7 +69,7 @@ class TheImagesSwitch(unittest.TestCase):
         cls.browser.close()
         cls.pw.stop()
 
-    def open(self, data):
+    def open(self, data, mcp=None):
         self.saved = []
         ctx = self.browser.new_context()
         self.addCleanup(ctx.close)
@@ -86,6 +86,8 @@ class TheImagesSwitch(unittest.TestCase):
                 if f.is_file():
                     return route.fulfill(status=200, content_type="text/javascript", body=f.read_bytes())
                 return route.fulfill(status=404, body="")
+            if mcp and path.startswith("/agentY/mcp"):
+                return route.fulfill(json=mcp(path, req))
             if path == "/agentY/settings":
                 if req.method == "POST":
                     self.saved.append(json.loads(req.post_data))
@@ -100,6 +102,43 @@ class TheImagesSwitch(unittest.TestCase):
         page.click("text=Open agentY Settings…")
         page.wait_for_selector(".ays-card")
         return page
+
+    def test_browser_connectors(self):
+        server = {"enabled": True, "transport": "http", "auth": "oauth", "url": "https://mcp.higgsfield.ai/mcp"}
+        preset = {"id": "higgsfield", "name": "Higgsfield", "server": server, "has_setup": True,
+                  "setup": [{"type": "ensure_entry"}, {"type": "test"}]}
+        for custom in (True, False):
+            servers = {"existing": {"enabled": True, "transport": "http", "url": "https://example.org/mcp"}}
+            authorized = []
+
+            def mcp(path, req):
+                if path.endswith("/presets"):
+                    return {"ok": True, "presets": [preset]}
+                if path.endswith("/install"):
+                    servers[req.post_data_json["id"]] = server
+                    return {"ok": True, "state": "added", "test": {"needs_auth": True}}
+                if path.endswith("/authorize"):
+                    authorized.append(req.post_data_json["name"])
+                    return {"ok": True, "message": "Connected successfully"}
+                if req.method == "POST":
+                    servers.clear()
+                    servers.update(req.post_data_json["config"]["servers"])
+                return {"ok": True, "config": {"servers": servers}}
+
+            page = self.open(payload(), mcp)
+            page.set_default_timeout(4000)
+            page.locator(".ays-grouphead", has_text="MCP servers").click()
+            if custom:
+                page.get_by_text("+ Custom connector", exact=True).click()
+                page.get_by_placeholder("Higgsfield", exact=True).fill("Higgsfield")
+                page.get_by_placeholder("mcp.higgsfield.ai/mcp", exact=True).fill("mcp.higgsfield.ai/mcp")
+            else:
+                page.locator("select:has(option[value=higgsfield])").select_option("higgsfield")
+            page.locator("button:visible", has_text="Add & connect").click()
+            page.get_by_text("Connected successfully").wait_for()
+            self.assertEqual(authorized, ["higgsfield"])
+            self.assertEqual(servers["higgsfield"], server)
+            self.assertIn("existing", servers)
 
     def switch(self, page, label):
         return page.locator(".ays-row", has=page.locator(".ays-label", has_text=label)).first.locator(".ays-images-sel")
